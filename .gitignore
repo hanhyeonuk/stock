@@ -1,0 +1,8 @@
+# 인증 정보·토큰 (절대 공유 금지)
+.env
+.kis_token.json
+
+# 실행 결과·캐시
+output/
+cache/
+__pycache__/
