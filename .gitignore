@@ -2,6 +2,9 @@
 .env
 .kis_token.json
 
+# Claude Code 개인 설정 (공유 설정과 .claude/agents/는 커밋)
+.claude/settings.local.json
+
 # 실행 결과·캐시
 output/
 cache/

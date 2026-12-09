@@ -236,6 +236,10 @@ stock/
 ├─ tune.py              가중치 튜닝 (학습/검증 분리)
 ├─ run.bat / watch.bat / backtest.bat  더블클릭 실행 (추천 / 장중 감시 / 백테스트)
 ├─ .env                 한국투자증권 앱키, Claude API 키 (공유 금지, .env.example 참고)
+├─ CLAUDE.md            코드 명세 (모듈 계약, 불변 조건, 에이전트 작업 방식)
+├─ .claude/agents/      Claude Code 서브에이전트 (code-writer, code-reviewer, test-writer, backtest-analyst, history-recorder)
+├─ history/             변경 기록 (YYYY/MM/YYYY-MM-DD-NN-주제.md, 규칙은 history/README.md)
+├─ docs/                발표·면접용 자료
 ├─ requirements.txt
 └─ krstock/
    ├─ config.py         필터·가중치·감점·키워드 사전
