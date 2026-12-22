@@ -7,7 +7,8 @@
   이때 D일 데이터는 15:20 시점이라 실제와 조금 다를 수 있다.
 - 청산: D+h일 종가 매도 (h = 보유 거래일 수).
 - 비용: 왕복 수수료·세금·슬리피지를 수익률에서 차감.
-- 상한가에 걸려 살 수 없는 경우(시가 진입: 시가 +29.5% 이상 갭, 종가 진입: D일 상한가)는 체결 불가로 처리.
+- 상한가에 걸려 살 수 없는 경우(시가 진입: D+1일 시가가 신호일 종가 × (1 + LIMIT_UP_GAP) 이상,
+  종가 진입: D일 상한가 또는 등락률이 LIMIT_UP_GAP 이상)는 체결 불가로 처리.
 - 뉴스: 과거 기사를 충분히 받을 수 없어 제외한다. 뉴스·공시 점수에는 공시만 반영된다.
 - 종목 목록은 현재 상장 종목 기준이라 그사이 상장폐지된 종목은 빠져 있다(생존 편향).
 """
@@ -28,7 +29,6 @@ from .scoring import evaluate
 CACHE_DIR = Path("cache")
 # 예측력(IC)을 볼 영역. 뉴스는 백테스트에서 상수라 제외한다.
 COMPONENTS = ["total", "volume", "flow", "disclosure", "technical"]
-LIMIT_UP_GAP = 0.295
 
 
 @dataclass
@@ -83,8 +83,24 @@ def _trading_calendar(now: dt.datetime, start: dt.date) -> tuple[list, dict]:
 
 # ── 실행 ──────────────────────────────────────────────────────
 
+def is_fillable(entry: str, price: float, signal_close: float, tech: dict) -> bool:
+    """상한가에 걸리지 않고 살 수 있었는지 판정한다. signal_close는 0보다 커야 한다.
+
+    시가 진입(entry="open"): price(D+1 시가)가 0보다 크고 signal_close × (1 + LIMIT_UP_GAP)보다 작으면 체결.
+    price가 NaN(D+1 시세 없음)이거나 0 이하면 체결 불가. tech는 보지 않는다.
+    갭 비율(price / signal_close - 1)로 비교하면 부동소수 오차로 갭이 정확히 LIMIT_UP_GAP인 가격을
+    체결 가능으로 오판할 수 있어 가격으로 비교한다.
+    그 밖의 entry(종가 진입): tech(evaluate()가 보정한 신호일 지표)의 limit_up이 거짓이고
+    change가 LIMIT_UP_GAP 미만이면 체결. change가 NaN이면 체결 불가. price·signal_close는 보지 않는다.
+    """
+    if entry == "open":
+        return bool(price > 0 and price < signal_close * (1 + config.LIMIT_UP_GAP))
+    return bool(not tech["limit_up"] and tech["change"] < config.LIMIT_UP_GAP)
+
+
 def run(days: int = 60, top: int = 10, holds: tuple = (1, 3, 5), pool: int = config.CANDIDATE_POOL,
-        market: str = "ALL", min_value: float = config.MIN_TRADING_VALUE, cost: float = 0.003,
+        market: str = "ALL", min_value: float = config.MIN_TRADING_VALUE,
+        cost: float = config.ROUND_TRIP_COST_PCT / 100,
         entry: str = "open", workers: int = 8, refresh: bool = False) -> BacktestResult:
     now = data_sources.now_kst()
     stamp = now.strftime("%Y%m%d")
@@ -157,15 +173,14 @@ def run(days: int = 60, top: int = 10, holds: tuple = (1, 3, 5), pool: int = con
 
             if entry == "open":
                 price = panel["open"][code].get(calendar[i + 1], np.nan)
-                fillable = price > 0 and price / t["close"] - 1 < LIMIT_UP_GAP
             else:
                 price = t["close"]
-                fillable = not rec.tech["limit_up"] and rec.tech["change"] < LIMIT_UP_GAP
+            fillable = is_fillable(entry, price, t["close"], rec.tech)
             row = {"date": d, "code": code, "name": rec.name, "market": rec.market,
                    "total": rec.total, **rec.points, "penalty": rec.penalty,
                    **{f"s_{k}": v for k, v in rec.scores.items()},          # 가중치 재조정용 원점수(0~1)
                    "change": rec.tech["change"], "vol_ratio": rec.tech["vol_ratio"], "rsi": rec.tech["rsi"],
-                   "entry": price, "fillable": bool(fillable), "reasons": " / ".join(rec.reasons[:3])}
+                   "entry": price, "fillable": fillable, "reasons": " / ".join(rec.reasons[:3])}
             for h in holds:
                 exit_ = panel["close"][code].get(calendar[i + h], np.nan)
                 row[f"ret_{h}"] = exit_ / price - 1 - cost if fillable and exit_ > 0 else np.nan

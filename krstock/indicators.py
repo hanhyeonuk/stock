@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+from . import config
+
 
 def rsi_series(close: pd.Series, period: int = 14) -> pd.Series:
     delta = close.diff()
@@ -50,6 +52,6 @@ def compute(df: pd.DataFrame, progress: float = 1.0, flow_days: int = 3) -> dict
     progress: 장중 실행 시 정규장 진행률. 오늘 거래량을 하루치로 환산하는 데 쓴다.
     """
     t = frame(df, flow_days).iloc[-1].to_dict()
-    # 장 초반에 거래가 몰리므로 진행률로 단순 나누면 과대 추정된다 → 지수 0.7로 완화
-    t["vol_ratio"] /= progress ** 0.7
+    # 장 초반에 거래가 몰리므로 진행률로 단순 나누면 과대 추정된다 → 1보다 작은 지수로 완화
+    t["vol_ratio"] /= progress ** config.VOLUME_INTRADAY_EXPONENT
     return t

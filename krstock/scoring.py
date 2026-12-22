@@ -28,7 +28,7 @@ class Recommendation:
     def points(self) -> dict:
         """영역별 점수. 역방향(음수 가중치) 영역은 (1 - 원점수)로 뒤집어 0~|가중치| 범위로 맞춘다.
 
-        뒤집어도 순위는 '원점수 × 음수 가중치'와 같다(상수만 다름). 총점은 0~100.
+        뒤집어도 순위는 '원점수 × 음수 가중치'와 같다(상수만 다름). 점수 합은 0~100.
         """
         return {k: (self.scores[k] if w >= 0 else 1 - self.scores[k]) * abs(w)
                 for k, w in config.WEIGHTS.items()}
@@ -39,6 +39,7 @@ class Recommendation:
 
     @property
     def total(self) -> float:
+        """총점 = 점수 합(points) − 감점 × PENALTY_SCALE. 감점이 크면 음수가 될 수 있다(0에서 자르지 않는다)."""
         return sum(self.points.values()) - self.deduction
 
 
@@ -73,18 +74,18 @@ def score_volume(t: dict) -> tuple[float, list, list]:
     vr = t["vol_ratio"]
     if math.isnan(vr) or vr <= 1:
         return 0.0, [], []
-    base = _clip(math.log(vr) / math.log(5))          # 5배 이상이면 만점
+    base = _clip(math.log(vr) / math.log(config.VOLUME_FULL_RATIO))   # VOLUME_FULL_RATIO배 이상이면 만점
     if t["change"] > 0:
         direction = 1.0
-    elif t["change"] > -0.02:
-        direction = 0.6
+    elif t["change"] > config.VOLUME_DOWN_CHANGE:
+        direction = config.VOLUME_FLAT_DISCOUNT
     else:
-        direction = 0.3
+        direction = config.VOLUME_DOWN_DISCOUNT
     reasons, warnings = [], []
-    if vr >= 1.5:
+    if vr >= config.VOLUME_REASON_RATIO:
         tail = " (상승 동반)" if t["change"] > 0 else ""
         reasons.append(f"거래량 20일 평균 대비 {vr:.1f}배{tail}")
-    if vr >= 2 and t["change"] <= -0.02:
+    if vr >= config.VOLUME_DROP_WARN_RATIO and t["change"] <= config.VOLUME_DOWN_CHANGE:
         warnings.append(f"하락({t['change']:+.1%}) 중 거래량 급증 — 매도 물량 출회 가능성")
     return base * direction, reasons, warnings
 
@@ -102,29 +103,29 @@ def score_flow(trend: list[dict], t: dict) -> tuple[float, list, list, dict]:
     """최근 N일 외국인·기관 순매수 금액이 같은 기간 거래대금에서 차지하는 비중."""
     recent = trend[:config.FLOW_DAYS]
     if not recent or t["recent_value"] <= 0:
-        return 0.5, [], [], {}
+        return config.FLOW_NEUTRAL, [], [], {}
     f_val = sum(d["foreign"] * d["close"] for d in recent)
     i_val = sum(d["institution"] * d["close"] for d in recent)
     ratio = (f_val + i_val) / t["recent_value"]
-    score = 0.5 + 0.5 * math.tanh(ratio / 0.08)
+    score = (1 + math.tanh(ratio / config.FLOW_TANH_SCALE)) / 2
 
     f_streak = _streak([d["foreign"] for d in trend])
     i_streak = _streak([d["institution"] for d in trend])
     n = len(recent)
     reasons, warnings = [], []
     if f_val > 0 and i_val > 0:
-        score += 0.1
+        score += config.FLOW_BOTH_BONUS
         reasons.append(f"외국인·기관 {n}일 동반 순매수 (외 {fmt_krw(f_val)}, 기 {fmt_krw(i_val)})")
     elif f_val + i_val > 0:
         who = "외국인" if f_val > i_val else "기관"
         reasons.append(f"{who} 주도 {n}일 순매수 (합계 {fmt_krw(f_val + i_val)})")
-    if f_streak >= 3:
-        score += 0.06
+    if f_streak >= config.FLOW_STREAK_DAYS:
+        score += config.FLOW_STREAK_BONUS
         reasons.append(f"외국인 {f_streak}일 연속 순매수")
-    if i_streak >= 3:
-        score += 0.06
+    if i_streak >= config.FLOW_STREAK_DAYS:
+        score += config.FLOW_STREAK_BONUS
         reasons.append(f"기관 {i_streak}일 연속 순매수")
-    if ratio < -0.05:
+    if ratio < config.FLOW_SELL_WARN_RATIO:
         warnings.append(f"외국인·기관 {n}일 순매도 우위 ({fmt_krw(f_val + i_val)})")
     flow = {"foreign": f_val, "institution": i_val, "ratio": ratio,
             "foreign_streak": f_streak, "institution_streak": i_streak}
@@ -133,34 +134,35 @@ def score_flow(trend: list[dict], t: dict) -> tuple[float, list, list, dict]:
 
 def score_news(news: dict) -> tuple[float, list, list]:
     """뉴스 호재/악재 키워드와 관심도(기사 수)."""
-    score = 0.3 + news["raw"] * 0.06 + min(news["count"], 10) * 0.01
+    score = (config.NEWS_BASE + news["raw"] * config.NEWS_RAW_WEIGHT
+             + min(news["count"], config.NEWS_BONUS_MAX_ARTICLES) * config.NEWS_ARTICLE_BONUS)
     reasons, warnings = [], []
 
     # 근거 문장에는 제목에 종목명이 들어간 기사만 쓴다 (시황 기사는 점수에만 반영)
     own = [n for n in news["items"] if n["relevant"]]
-    good = sorted((n for n in own if n["score"] >= 2), key=lambda n: -n["score"])
-    bad = sorted((n for n in own if n["score"] <= -2), key=lambda n: n["score"])
+    good = sorted((n for n in own if n["score"] >= config.NEWS_REASON_SCORE), key=lambda n: -n["score"])
+    bad = sorted((n for n in own if n["score"] <= -config.NEWS_REASON_SCORE), key=lambda n: n["score"])
     def line(n: dict) -> str:   # Claude 판단이면 이유를 덧붙인다
         return f"{n['title']} ({n['reason']})" if n.get("reason") else n["title"]
 
-    for n in good[:2]:
+    for n in good[:config.NEWS_REASON_MAX]:
         reasons.append(f"호재 뉴스: {line(n)}")
-    for n in bad[:2]:
+    for n in bad[:config.NEWS_REASON_MAX]:
         warnings.append(f"악재 뉴스: {line(n)}")
-    if news["count"] >= 8:
+    if news["count"] >= config.NEWS_BUZZ_COUNT:
         reasons.append(f"최근 {config.NEWS_DAYS}일 뉴스 {news['count']}건 (관심 집중)")
     return _clip(score), reasons, warnings
 
 
 def score_disclosure(disc: dict) -> tuple[float, list, list, float]:
-    """최근 공시 종류. 공시가 없으면 0.5(중립). 반환 마지막 값은 강한 악재 공시 감점."""
-    score = 0.5 + disc["raw"] * 0.1
+    """최근 공시 종류. 공시가 없으면 DISCLOSURE_NEUTRAL(중립). 반환 마지막 값은 강한 악재 공시 감점."""
+    score = config.DISCLOSURE_NEUTRAL + disc["raw"] * config.DISCLOSURE_RAW_WEIGHT
     reasons, warnings = [], []
     penalty = 0.0
     for d in disc["items"]:
         if d["score"] > 0:
             reasons.append(f"공시: {d['title']}")
-        elif d["score"] <= -3:
+        elif d["score"] <= config.DISCLOSURE_SEVERE_SCORE:
             warnings.append(f"악재 공시: {d['title']}")
             penalty = config.PENALTY_NEGATIVE_DISCLOSURE
         elif d["score"] < 0:
@@ -175,32 +177,33 @@ def score_technical(t: dict) -> tuple[float, list, list, float]:
     penalty = 0.0
     close = t["close"]
 
+    points = config.TECH_POINTS
     if close > t["ma20"]:
-        pts += 5
+        pts += points["above_ma20"]
     if t["ma5"] > t["ma20"]:
-        pts += 3
+        pts += points["ma5_over_ma20"]
     if not math.isnan(t["ma60"]) and t["ma20"] > t["ma60"]:
-        pts += 3
+        pts += points["ma20_over_ma60"]
     if close > t["ma20"] and t["ma5"] > t["ma20"] and (math.isnan(t["ma60"]) or t["ma20"] > t["ma60"]):
         reasons.append("이동평균 정배열 (5일 > 20일 > 60일)")
 
     if close >= t["high60"]:
-        pts += 6
+        pts += points["breakout"]
         reasons.append("최근 60거래일 고가 돌파 (신고가)")
-    elif close >= t["high60"] * 0.97:
-        pts += 3
-        reasons.append("60거래일 고가 3% 이내 근접")
+    elif close >= t["high60"] * config.TECH_NEAR_HIGH:
+        pts += points["near_high"]
+        reasons.append(f"60거래일 고가 {1 - config.TECH_NEAR_HIGH:.0%} 이내 근접")
 
-    if t["change"] > 0 and t["close_pos"] >= 0.7:
-        pts += 3
+    if t["change"] > 0 and t["close_pos"] >= config.TECH_STRONG_CLOSE_POS:
+        pts += points["strong_close"]
         reasons.append("고가 부근 마감 (매수세 강함)")
 
     r = t["rsi"]
-    if 50 <= r < 70:
-        pts += 5
-    elif 70 <= r < 80:
-        pts += 2
-    elif r >= 80:
+    if config.TECH_RSI_RISING <= r < config.TECH_RSI_HOT:
+        pts += points["rsi_rising"]
+    elif config.TECH_RSI_HOT <= r < config.TECH_RSI_OVERBOUGHT:
+        pts += points["rsi_hot"]
+    elif r >= config.TECH_RSI_OVERBOUGHT:
         warnings.append(f"RSI {r:.0f} 과매수 구간")
         penalty += config.PENALTY_RSI_OVERBOUGHT
 
@@ -208,11 +211,11 @@ def score_technical(t: dict) -> tuple[float, list, list, float]:
         label = "상한가" if t["limit_up"] else "상한가 부근"
         warnings.append(f"당일 {t['change']:+.1%} 급등 ({label}) — 추격 매수 리스크")
         penalty += config.PENALTY_LIMIT_UP
-    if not math.isnan(t["ret5"]) and t["ret5"] >= 0.4:
+    if not math.isnan(t["ret5"]) and t["ret5"] >= config.TECH_OVERHEAT_5D:
         warnings.append(f"5거래일 {t['ret5']:+.0%} 급등 — 단기 과열")
         penalty += config.PENALTY_OVERHEAT_5D
 
-    return _clip(pts / 25), reasons, warnings, penalty
+    return _clip(pts / config.TECH_POINTS_MAX), reasons, warnings, penalty
 
 
 # ── 종목 분석 ──────────────────────────────────────────────────
@@ -278,7 +281,7 @@ def evaluate(code: str, name: str, market: str, marcap: float,
         if w > 0:
             reasons += rs
         elif w < 0:   # 역방향 영역: 신호가 거의 없으면 가점 사유, 강하면 감점 사유
-            if scores[k] <= 0.2:
+            if scores[k] <= config.REVERSE_QUIET_SCORE:
                 reasons.append(REVERSE_NOTES[k][1])
             else:
                 reverse_warnings += [f"{r} → {REVERSE_NOTES[k][0]}" for r in rs]

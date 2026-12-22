@@ -29,9 +29,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--top", type=int, default=10)
     p.add_argument("--hold", default="1,3,5", help="목표로 삼을 보유 거래일 수 (기본 1,3,5)")
     p.add_argument("--entry", choices=["open", "close"], default="open")
-    p.add_argument("--cost", type=float, default=0.3, help="왕복 거래비용 %%")
-    p.add_argument("--news-weight", type=float, default=10,
-                   help="뉴스 가중치(검증 불가라 고정, 기본 10). 나머지 점수를 다른 영역에 나눈다")
+    p.add_argument("--cost", type=float, default=config.ROUND_TRIP_COST_PCT,
+                   help=f"왕복 거래비용 %% (기본 {config.ROUND_TRIP_COST_PCT:g})")
+    p.add_argument("--news-weight", type=float, default=config.WEIGHTS["news"],
+                   help=f"뉴스 가중치(검증 불가라 고정, 기본 {config.WEIGHTS['news']:g}). 나머지 점수를 다른 영역에 나눈다")
     p.add_argument("--pool", type=int, default=config.CANDIDATE_POOL)
     p.add_argument("--market", choices=["ALL", "KOSPI", "KOSDAQ"], default="ALL")
     p.add_argument("--min-value", type=float, default=config.MIN_TRADING_VALUE / 1e8)

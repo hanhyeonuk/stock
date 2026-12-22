@@ -22,11 +22,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--hold", default="1,3,5", help="보유 거래일 수, 쉼표로 여러 개 (기본 1,3,5)")
     p.add_argument("--entry", choices=["open", "close"], default="open",
                    help="open: 다음 날 시가 매수(기본) / close: 신호 당일 종가 매수")
-    p.add_argument("--cost", type=float, default=0.3, help="왕복 거래비용 %% (수수료+세금+슬리피지, 기본 0.3)")
-    p.add_argument("--pool", type=int, default=config.CANDIDATE_POOL, help="날짜별 후보 수 (기본 80)")
+    p.add_argument("--cost", type=float, default=config.ROUND_TRIP_COST_PCT,
+                   help=f"왕복 거래비용 %% (수수료+세금+슬리피지, 기본 {config.ROUND_TRIP_COST_PCT:g})")
+    p.add_argument("--pool", type=int, default=config.CANDIDATE_POOL,
+                   help=f"날짜별 후보 수 (기본 {config.CANDIDATE_POOL})")
     p.add_argument("--market", choices=["ALL", "KOSPI", "KOSDAQ"], default="ALL")
     p.add_argument("--min-value", type=float, default=config.MIN_TRADING_VALUE / 1e8,
-                   help="최소 거래대금(억 원, 기본 30)")
+                   help=f"최소 거래대금(억 원, 기본 {config.MIN_TRADING_VALUE / 1e8:g})")
     p.add_argument("--workers", type=int, default=8, help="동시 요청 수 (기본 8)")
     p.add_argument("--refresh", action="store_true", help="오늘 받아 둔 캐시를 지우고 새로 받기")
     p.add_argument("--out", default="output", help="결과 저장 폴더")

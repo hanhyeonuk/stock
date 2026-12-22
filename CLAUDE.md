@@ -38,6 +38,12 @@
 
 모든 에이전트는 응답 마지막 줄에 `[Agent: 에이전트이름 적용됨]`을 출력한다. 이 줄이 없으면 지침이 적용되지 않은 것으로 보고 다시 위임한다.
 
+### 1-3. 에이전트 사용 표시
+
+- 에이전트를 부를 때: `.claude/settings.json`의 훅(`.claude/hooks/agent_notice.py`)이 `[Agent 사용] 이름 — 작업 설명`을 자동으로 띄운다.
+- 결과를 받았을 때: 메인은 어떤 에이전트가 무엇을 했는지 사용자에게 알리고, 에이전트가 출력한 `[Agent: 이름 적용됨]` 줄을 그대로 보여 준다.
+- 에이전트 없이 메인이 직접 한 일(문서 수정, 실행 확인)은 그렇다고 밝힌다.
+
 ---
 
 ## 2. 프로젝트 개요
@@ -104,7 +110,7 @@ krstock/
   - `compute(df, progress, flow_days)` = `frame()`의 마지막 행 + 장중 거래량 환산(`progress ** 0.7`).
 - `sentiment`
   - `match_terms(text, terms)`: 긴 키워드 우선, 겹치는 구간은 한 번만 센다.
-  - `analyze_news(...)`, `analyze_disclosures(...)` → `{raw, count, items}` / `{raw, items}`. 제목에 종목명이 없는 기사는 0.5배.
+  - `analyze_news(...)`, `analyze_disclosures(...)` → `{raw, count, items}` / `{raw, items}`. 제목에 종목명이 없는 기사는 `NEWS_UNNAMED_RELEVANCE`배, 기사 시점에 따라 `recency_weight()`를 곱한다.
 - `news_ai.NewsAnalyzer` (선택)
   - `analyze()`는 `sentiment.analyze_news()`와 같은 모양을 돌려준다. 호출이 실패하면 그 종목만 키워드 방식으로 대체한다. 판단은 `cache/news_claude.json`에 7일 보관한다.
 - `screener`
@@ -136,7 +142,12 @@ krstock/
 
 ### 4-2. 설정과 비밀 정보
 
-- 전략 수치(가중치, 필터, 감점, 기간, 키워드, 모델명)는 `config.py`에만 둔다.
+- 전략 수치는 `config.py`에만 둔다. 전략 수치란 다음을 말한다.
+  - 가중치, 필터, 감점, 분석 기간, 키워드 사전, 모델명
+  - 점수 계산 기준: 임계값, 배점, 할인율, 정규화 분모, 뉴스 최신성·관련성 가중치
+  - 진입 규칙: 상한가 갭 기준, 장중 거래량 환산 지수
+- 예외 1: 지표 정의(이동평균 5·20·60일, RSI 14일, 거래량 평균 20일)는 이름에 기간이 드러나므로 `indicators.py`에 둔다.
+- 예외 2: API 운영 한도(초당 호출 수, 재시도 횟수, 토큰 갱신 여유)는 해당 모듈의 상수로 둔다.
 - 비밀 정보는 `.env`에서만 읽는다. 화면 출력, 로그, 파일, 커밋 어디에도 값을 남기지 않는다.
 
 ### 4-3. 전략 변경 (`backtest-analyst` 검증 필수)

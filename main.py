@@ -26,10 +26,11 @@ MARKET_CLOSE = dt.time(15, 30)
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="뉴스·공시·거래량·수급 기반 국내 주식 추천")
     p.add_argument("--top", type=int, default=10, help="추천 종목 수 (기본 10)")
-    p.add_argument("--pool", type=int, default=config.CANDIDATE_POOL, help="상세 분석할 후보 수 (기본 80)")
+    p.add_argument("--pool", type=int, default=config.CANDIDATE_POOL,
+                   help=f"상세 분석할 후보 수 (기본 {config.CANDIDATE_POOL})")
     p.add_argument("--market", choices=["ALL", "KOSPI", "KOSDAQ"], default="ALL")
     p.add_argument("--min-value", type=float, default=config.MIN_TRADING_VALUE / 1e8,
-                   help="최소 거래대금(억 원, 기본 30)")
+                   help=f"최소 거래대금(억 원, 기본 {config.MIN_TRADING_VALUE / 1e8:g})")
     p.add_argument("--source", choices=["auto", "kis", "basic"], default="auto",
                    help="시세 출처. auto(기본): .env에 한국투자증권 키가 있으면 kis, 없으면 basic(FinanceDataReader·네이버)")
     p.add_argument("--news", choices=["auto", "claude", "keyword"], default=None,
